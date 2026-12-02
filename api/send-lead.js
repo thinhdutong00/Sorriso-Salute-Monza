@@ -1,3 +1,9 @@
+import {
+  buildSheetDetails,
+  deliverLeadToSheet,
+  resolveRequestId,
+} from "../lib/lead-sheet.js";
+
 const RESEND_ENDPOINT = "https://api.resend.com/emails";
 
 const normalizeText = (value) => {
@@ -630,19 +636,35 @@ export default async function handler(req, res) {
       payload.reply_to = email;
     }
 
-    const resendResponse = await fetch(RESEND_ENDPOINT, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(payload),
+    let resendStatus = 0;
+    let resendResult = {};
+    try {
+      const resendResponse = await fetch(RESEND_ENDPOINT, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+      resendStatus = resendResponse.status;
+      resendResult = await resendResponse.json().catch(() => ({}));
+    } catch (error) {
+      resendResult = { name: error instanceof Error ? error.name : "UnknownError" };
+    }
+    const emailSent = resendStatus >= 200 && resendStatus < 300;
+
+    // La riga nel foglio viene scritta anche se l'email non parte: la
+    // richiesta resta registrata e segnalata come non notificata allo studio.
+    await deliverLeadToSheet({
+      requestId: resolveRequestId(body.request_id),
+      lead,
+      details: buildSheetDetails(sections),
+      emailSent,
     });
 
-    const resendResult = await resendResponse.json().catch(() => ({}));
-
-    if (!resendResponse.ok) {
-      console.error("Resend send failed", resendResponse.status, resendResult);
+    if (!emailSent) {
+      console.error("Resend send failed", resendStatus, resendResult);
       return res.status(502).json({ error: "Invio email non riuscito" });
     }
 
